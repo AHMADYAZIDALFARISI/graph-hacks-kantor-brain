@@ -1,68 +1,89 @@
-# KantorBrain — Company Brain di atas Graf FalkorDB
+# KantorBrain — Graph-Backed Company Memory for AI Agents
 
-Starter repo untuk hackathon **Graph Hacks: Context for AI Agents**
-(WeMakeDevs × FalkorDB, 15–18 Oktober 2026).
+A starter prototype built for the **Graph Hacks: Context for AI Agents** hackathon (WeMakeDevs × FalkorDB, October 2026).
 
-## Ide dalam satu paragraf
+## Problem & Core Idea
 
-18 agen AI di sebuah studio digital menulis setiap **keputusan**, **receipt audit**,
-dan **handoff** ke satu *graf konteks bersama* di FalkorDB. Agen lain — atau manusia —
-bertanya dalam bahasa sehari-hari, dan jawabannya **ditelusuri lewat path di graf**,
-bukan sekadar teks yang mirip.
+When multiple specialized AI agents collaborate on real projects, decisions get superseded, tasks change owners, and audit receipts accumulate across disconnected logs. Plain vector similarity search struggles with **multi-hop path questions** such as *"Which decision about X is still active, and what superseded the earlier one?"* or *"Which auditor approved task T1?"*
 
-**Kenapa graf, bukan vector search?** Pertanyaan seperti
-*"keputusan mana soal X yang sudah digantikan?"* adalah pertanyaan **path**
-(multi-hop), bukan kemiripan kosinus. Satu query Cypher menjawabnya.
-Cabut FalkorDB dan produk ini mati — grafnya sentral, bukan hiasan.
+**KantorBrain** models agent runlogs and handoffs directly as a **FalkorDB property graph** so agents and humans retrieve answers by traversing explicit Cypher paths — every answer is tied to a source node ID rather than guessed from embeddings.
 
-## Prasyarat
+## Implemented Graph Schema (`src/graph.py` & `src/ingest.py`)
 
-- Docker (untuk FalkorDB) — atau akun FalkorDB Cloud
-- Python 3.10+
+```text
+(:Employee)-[:MEMUTUSKAN]->(:Decision)
+(:Decision)-[:DIGANTIKAN_OLEH]->(:Decision)
+(:Employee)-[:MENGERJAKAN]->(:Task)
+(:Employee)-[:MEMBUAT]->(:Receipt)-[:MENYETUJUI]->(:Task)
+```
 
-## Cara menjalankan
+JSONL runlog event format (`data/sample_runlog.jsonl`):
+
+```json
+{"kind": "decision", "id": "D1", "text": "...", "by": "chief-of-staff", "replaces": null}
+{"kind": "task", "id": "T1", "title": "...", "owner": "frontend-dev"}
+{"kind": "receipt", "id": "R1", "task": "T1", "verdict": "APPROVED", "by": "quality-auditor"}
+```
+
+## Prerequisites
+
+- **Docker** (for local FalkorDB) or a FalkorDB Cloud instance
+- **Python 3.10+**
+
+## Running Locally
 
 ```bash
-docker compose up -d          # FalkorDB di localhost:6379
+git clone https://github.com/AHMADYAZIDALFARISI/graph-hacks-kantor-brain.git
+cd graph-hacks-kantor-brain
+
+docker compose up -d          # Starts FalkorDB on localhost:6379
 pip install -r requirements.txt
-cp .env.example .env          # boleh kosong; LLM opsional
-python -m src.demo            # seed data contoh + 3 pertanyaan demo
+cp .env.example .env          # Defaults work locally; LLM_API_KEY is optional
+python -m src.demo            # Seeds sample_runlog.jsonl and runs 3 demo graph queries
 ```
 
-Pakai data aslimu:
+Ingest your own JSONL runlogs and query the graph directly:
 
 ```bash
-python -m src.ingest --runlog-dir /path/ke/runlog
+python -m src.ingest --runlog-dir data
 python -m src.agent "keputusan apa soal landing page yang masih berlaku?"
+python -m src.agent "jejak D1"
 ```
 
-## Struktur
+Run the connection smoke test (requires FalkorDB running):
 
+```bash
+python -m unittest discover -s tests -v
 ```
-├── docker-compose.yml   # FalkorDB sekali perintah
-├── requirements.txt
-├── .env.example         # contoh config TANPA secret asli
+
+## Project Structure
+
+```text
+graph-hacks-kantor-brain/
+├── docker-compose.yml       # Local FalkorDB container (port 6379)
+├── requirements.txt         # falkordb Python client
+├── .env.example             # Configuration template (no real secrets)
+├── PROPOSAL.md              # Hackathon concept proposal
+├── data/sample_runlog.jsonl # Sample decision, task, and receipt events
 ├── src/
-│   ├── config.py        # baca env, tanpa hardcode secret
-│   ├── graph.py         # koneksi + skema graf
-│   ├── ingest.py        # runlog/handoff JSONL -> node & edge
-│   ├── agent.py         # tanya-jawab lewat Cypher (router kata kunci)
-│   └── demo.py          # demo end-to-end
-├── data/sample_runlog.jsonl
-└── tests/               # smoke test koneksi
+│   ├── config.py            # Environment variable configuration
+│   ├── graph.py             # FalkorDB connection & index setup
+│   ├── ingest.py            # JSONL event -> Cypher MERGE ingestion
+│   ├── agent.py             # Keyword-routed Cypher query interface
+│   └── demo.py              # End-to-end seed + query demonstration
+└── tests/
+    └── test_graph_smoke.py  # FalkorDB connectivity smoke test
 ```
 
-## Cara submit (langkah kamu, tidak bisa diwakilkan)
+## Status & Known Limitations
 
-1. Daftar di halaman hackathon WeMakeDevs (gratis).
-2. Push repo ini ke GitHub sebagai repo **publik** dan tambahkan lisensi (mis. MIT).
-3. Rekam video demo **< 3 menit**.
-4. Submit sebelum **18 Oktober 2026** berakhir (cek jam pastinya di halaman hackathon).
+- **Hackathon starter prototype:** Not a production knowledge-graph platform.
+- **Keyword-based query router:** `src/agent.py` currently routes questions using deterministic Indonesian keyword matching (`keputusan`, `kedaluwarsa`, `jejak`, `siapa`) directly to Cypher queries rather than free-form NL-to-Cypher generation.
+- **No LLM required:** Answers are returned directly from FalkorDB Cypher query results with traceable node IDs (`LLM_API_KEY` is optional and unused by the deterministic fallback path).
+- **Sample data:** The demo runs against `data/sample_runlog.jsonl`; real-world usefulness depends on complete structured runlogs.
 
-## Catatan jujur
+---
 
-- Demo memakai data contoh (`data/sample_runlog.jsonl`). Hasil pada data asli
-  tergantung kelengkapan runlog-mu.
-- Tanpa `LLM_API_KEY`, jawaban diformat langsung dari hasil Cypher —
-  tetap benar dan tetap bisa ditelusuri sumbernya.
-- Jangan commit file `.env` berisi kunci asli (sudah masuk `.gitignore`).
+### Ringkasan (Bahasa Indonesia)
+
+Prototipe awal **KantorBrain** untuk hackathon *Graph Hacks: Context for AI Agents* (WeMakeDevs × FalkorDB). Memetakan keputusan (`Decision`), penggantian keputusan (`DIGANTIKAN_OLEH`), tugas (`Task`), dan bukti audit (`Receipt`) agen AI ke dalam graf FalkorDB agar pertanyaan multi-hop dapat dijawab langsung lewat query Cypher dengan sumber ID yang dapat ditelusuri.
